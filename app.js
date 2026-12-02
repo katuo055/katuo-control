@@ -91,7 +91,7 @@ document.addEventListener('submit',e=>{
 });
 document.addEventListener('click',e=>{
  if(!state.isAdmin)return;
- const read=k=>e.target.closest('['+k+']')?.getAttribute(k);
+ const read=k=>e.target.closest('['+k+']')?.getAttribute(k)??null;
  if(read('data-v2-global')!==null){v2Send('autoreplies','PATCH',{enabled:document.getElementById('v2AllReplies').checked},document.getElementById('v2ReplyListStatus'));return;}
  const idx=read('data-v2-edit');if(idx!==null){const x=state.cache.autoreplies?.rows?.[Number(idx)],f=document.getElementById('v2ReplyForm');if(!x||!f)return;for(const k of ['phrase','response','match_mode','channel_id','cooldown_seconds'])f.elements[k].value=x[k];f.elements.enabled.checked=!!x.enabled;f.scrollIntoView({behavior:'smooth'});return;}
  const del=read('data-v2-del');if(del!==null){const x=state.cache.autoreplies?.rows?.[Number(del)];if(x&&confirm('自動返信「'+x.phrase+'」を削除しますか？'))v2Send('autoreplies','DELETE',{phrase:x.phrase},document.getElementById('v2ReplyListStatus'));return;}
