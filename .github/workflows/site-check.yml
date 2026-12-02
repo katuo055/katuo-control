@@ -1,0 +1,23 @@
+name: Check Katuo Control website
+on:
+  push:
+    branches: [main, feat/cloud-v2-dashboard]
+    paths: ['*.js', '*.html', '*.css', '.github/workflows/site-check.yml']
+  pull_request:
+    paths: ['*.js', '*.html', '*.css', '.github/workflows/site-check.yml']
+permissions:
+  contents: read
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check JavaScript syntax
+        run: |
+          node --check app.js
+          node --check config.js
+      - name: Ensure no placeholder API URL
+        run: grep -q 'https://katuo-control-api.katuorng.workers.dev' config.js
