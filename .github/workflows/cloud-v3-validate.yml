@@ -1,0 +1,39 @@
+name: Cloud V3 validation
+on:
+  push:
+    branches: [main, feat/cloud-v3-all-settings]
+    paths: ['app.js','index.html','style.css','cloudflare/**','bot_patch/**','.github/workflows/cloud-v3-validate.yml']
+  pull_request:
+    paths: ['app.js','index.html','style.css','cloudflare/**','bot_patch/**','.github/workflows/cloud-v3-validate.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: JavaScript syntax
+        run: |
+          node --check app.js
+          node --check cloudflare/src/index.js
+      - name: Python syntax
+        run: |
+          python -m py_compile bot_patch/cogs/cloud_bridge.py bot_patch/cogs/levels.py bot_patch/core/level_database.py bot_patch/ui/verification.py
+      - name: D1 migrations from scratch
+        run: |
+          python - <<'PY'
+          import sqlite3
+          from pathlib import Path
+          db=sqlite3.connect(':memory:')
+          for n in (1,2,3):
+              f=list(Path('cloudflare/migrations').glob(f'{n:04d}_*.sql'))
+              assert len(f)==1
+              db.executescript(f[0].read_text(encoding='utf8'))
+          db.executescript(Path('cloudflare/migrations/0003_full_management.sql').read_text(encoding='utf8'))
+          for name in ['guilds','guild_setup','guild_verification','guild_rules','guild_roles','level_role_rewards','guild_automod']:
+              assert db.execute('SELECT name FROM sqlite_master WHERE name=?',(name,)).fetchone()
+          print('D1 schema OK')
+          PY
