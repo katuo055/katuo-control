@@ -155,6 +155,8 @@ class CloudBridge(commands.Cog):
                 'enabled': bool(settings['enabled']),
                 'cooldown_seconds': int(settings['cooldown_seconds']),
                 'announce_levelup': bool(settings['announce_levelup']),
+                'xp_min': int(settings['xp_min']),
+                'xp_max': int(settings['xp_max']),
             },
         }
         # Each request is bounded so it fits within Cloudflare's worker limits.
@@ -221,11 +223,19 @@ class CloudBridge(commands.Cog):
         action = job.get('action')
         payload = job.get('payload') or {}
         if action == 'level_settings':
-            allowed = {'enabled', 'cooldown_seconds', 'announce_levelup'}
+            allowed = {'enabled', 'cooldown_seconds', 'announce_levelup','xp_min','xp_max'}
             if not payload or not set(payload).issubset(allowed):
                 raise ValueError('Invalid settings payload')
+            prior=await self.bot.db.level_settings(guild_id)
+            xp_min=payload.get('xp_min',prior['xp_min']);xp_max=payload.get('xp_max',prior['xp_max'])
+            if type(xp_min) is not int or type(xp_max) is not int or not 1 <= xp_min <= xp_max <= 1000:
+                raise ValueError('XP must be in range 1..1000 with minimum <= maximum')
             for field, value in payload.items():
-                if field == 'cooldown_seconds':
+                if field in ('xp_min','xp_max'):
+                    if type(value) is not int or not 1 <= value <= 1000:
+                        raise ValueError('Invalid XP amount')
+                    numeric=value
+                elif field == 'cooldown_seconds':
                     if type(value) is not int or not 10 <= value <= 3600:
                         raise ValueError('Invalid cooldown')
                     numeric = value
