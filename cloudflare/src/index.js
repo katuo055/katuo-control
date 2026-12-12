@@ -34,6 +34,10 @@ async function handleBot(req,env,p){if(!await botAllowed(req,env))return err('Un
   for(const a of d.achievements){if(!Number.isSafeInteger(Number(a.id)))continue;statements.push(env.DB.prepare('INSERT INTO achievements(guild_id,badge_id,name,description,condition_type,required_xp,required_level,rarity,category,is_secret,icon,image_url,reward_role_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(guild_id,badge_id) DO UPDATE SET name=excluded.name,description=excluded.description,condition_type=excluded.condition_type,required_xp=excluded.required_xp,required_level=excluded.required_level,rarity=excluded.rarity,category=excluded.category,is_secret=excluded.is_secret,icon=excluded.icon,image_url=excluded.image_url,reward_role_id=excluded.reward_role_id').bind(gid,int(a.id,1,100000000),String(a.name||'Achievement').slice(0,100),String(a.description||'').slice(0,500),['xp','level','manual'].includes(a.condition_type)?a.condition_type:'manual',int(a.required_xp,0,1000000000000),int(a.required_level,0,100000),String(a.rarity||'common').slice(0,32),String(a.category||'level').slice(0,32),a.is_secret?1:0,String(a.icon||'').slice(0,50),String(a.image_url||'').slice(0,300),String(a.reward_role_id||'0').slice(0,22)));}
   for(const g of d.grants){if(!legalId(String(g.user_id)))continue;statements.push(env.DB.prepare('INSERT OR IGNORE INTO achievement_grants(guild_id,user_id,badge_id,unlocked_at) VALUES(?,?,?,?)').bind(gid,String(g.user_id),int(g.achievement_id,1,100000000),int(g.unlocked_at,0,4102444800)));}
   for(const c of d.cases){if(!legalId(String(c.user_id)))continue;statements.push(env.DB.prepare('INSERT INTO moderation_cases(guild_id,case_id,user_id,moderator_id,action,reason,created_at,quantity,voided_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(guild_id,case_id) DO UPDATE SET voided_at=excluded.voided_at,reason=excluded.reason,expires_at=excluded.expires_at').bind(gid,int(c.case_id,1,100000000),String(c.user_id),String(c.moderator_id||'0'),String(c.action||'unknown').slice(0,40),String(c.reason||'').slice(0,900),String(c.created_at||''),int(c.quantity,1,999,1),c.voided_at||null,c.expires_at||null));}
+  if(Number.isInteger(d.settings?.xp_min)&&Number.isInteger(d.settings?.xp_max)){
+   const lo=int(d.settings.xp_min,1,1000,15),hi=int(d.settings.xp_max,lo,1000,25);
+   statements.push(env.DB.prepare('INSERT INTO guild_level_config(guild_id,xp_min,xp_max) VALUES(?,?,?) ON CONFLICT(guild_id) DO UPDATE SET xp_min=excluded.xp_min,xp_max=excluded.xp_max').bind(gid,lo,hi));
+  }
   if(d.configuration_sync===true){
    const fields=['rules_channel_id','welcome_channel_id','log_channel_id','mod_notify_channel_id','achievement_notify_channel_id'];
    const setup=d.setup||{};
@@ -95,10 +99,20 @@ async function handleAuthorized(req,env,p,session){if(p==='/api/me'&&req.method=
  }
  if(view==='cases'&&req.method==='GET'){const cases=await env.DB.prepare('SELECT * FROM moderation_cases WHERE guild_id=? ORDER BY case_id DESC LIMIT 100').bind(gid).all();return json({rows:cases.results||[]});}
  if(view==='settings'){
-   if(req.method==='GET')return json({enabled:Boolean(valid.xp_enabled),cooldown_seconds:valid.cooldown_seconds,announce_levelup:Boolean(valid.announce_levelup),synced_at:valid.synced_at});
+   if(req.method==='GET'){
+     const xp=await env.DB.prepare('SELECT xp_min,xp_max FROM guild_level_config WHERE guild_id=?').bind(gid).first();
+     return json({enabled:Boolean(valid.xp_enabled),cooldown_seconds:valid.cooldown_seconds,announce_levelup:Boolean(valid.announce_levelup),xp_min:xp?.xp_min??15,xp_max:xp?.xp_max??25,synced_at:valid.synced_at});
+   }
    if(req.method==='PATCH'){
      const b=await bodyJSON(req,1000);const payload={};for(const k of ['enabled','announce_levelup'])if(Object.hasOwn(b,k)){if(typeof b[k]!=='boolean')return err('Invalid '+k);payload[k]=b[k];}
      if(Object.hasOwn(b,'cooldown_seconds')){if(!Number.isInteger(b.cooldown_seconds)||b.cooldown_seconds<10||b.cooldown_seconds>3600)return err('Cooldown must be 10 to 3600');payload.cooldown_seconds=b.cooldown_seconds;}
+     for(const k of ['xp_min','xp_max'])if(Object.hasOwn(b,k)){
+       if(!Number.isInteger(b[k])||b[k]<1||b[k]>1000)return err('XP amount must be between 1 and 1000');payload[k]=b[k];
+     }
+     if(Object.hasOwn(payload,'xp_min')||Object.hasOwn(payload,'xp_max')){
+       const prev=await env.DB.prepare('SELECT xp_min,xp_max FROM guild_level_config WHERE guild_id=?').bind(gid).first();
+       if((payload.xp_min??prev?.xp_min??15)>(payload.xp_max??prev?.xp_max??25))return err('XP minimum cannot exceed maximum');
+     }
      if(!Object.keys(payload).length)return err('No settings provided');
      const id=crypto.randomUUID();await env.DB.prepare('INSERT INTO jobs(id,guild_id,actor_id,action,payload,created_at) VALUES(?,?,?,?,?,?)').bind(id,gid,session.discord_id,'level_settings',JSON.stringify(payload),now()).run();return json({queued:true,job_id:id},202);
    }
