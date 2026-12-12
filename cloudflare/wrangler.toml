@@ -1,0 +1,20 @@
+# Cloudflare Worker configuration for the existing Katuo Control API.
+# This configuration is staged only on the V2 feature branch until the
+# matching Worker source and D1 migration are ready.
+name = "katuo-control-api"
+main = "src/index.js"
+compatibility_date = "2026-12-02"
+workers_dev = true
+
+[vars]
+API_URL = "https://katuo-control-api.katuorng.workers.dev"
+SITE_URL = "https://katuo055.github.io/katuo-control/"
+SITE_ORIGIN = "https://katuo055.github.io"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "katuo-control"
+database_id = "545193ec-2f57-4001-91bd-b66fdb85ff14"
+
+# Do NOT commit DISCORD_CLIENT_SECRET, DISCORD_CLIENT_ID,
+# BOT_SYNC_SECRET or TOKEN_ENC_KEY. Preserve existing Worker secrets.
