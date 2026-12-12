@@ -21,6 +21,7 @@ function legalId(v){return typeof v==='string'&&/^\d{15,22}$/.test(v);}
 function int(v,min,max,defaultValue=0){const n=Number(v);return Number.isSafeInteger(n)&&n>=min&&n<=max?n:defaultValue;}
 async function bodyJSON(req,max=750000){if(Number(req.headers.get('content-length')||0)>max)throw new Error('BODY_TOO_LARGE');const body=await req.text();if(body.length>max)throw new Error('BODY_TOO_LARGE');return JSON.parse(body);}
 async function handleBot(req,env,p){if(!await botAllowed(req,env))return err('Unauthorized bot',401);
+ await ensureV3Schema(env);
  if(p==='/api/bot/sync'&&req.method==='POST'){
   const d=await bodyJSON(req);if(!legalId(d.guild_id)||!Array.isArray(d.users)||d.users.length>100||!Array.isArray(d.achievements)||d.achievements.length>200||!Array.isArray(d.grants)||d.grants.length>400||!Array.isArray(d.cases)||d.cases.length>200)return err('Invalid sync data');
   const gid=d.guild_id,t=now(),statements=[];
@@ -243,6 +244,29 @@ async function handleAuthorized(req,env,p,session){if(p==='/api/me'&&req.method=
  if(view==='jobs'&&req.method==='GET'){const rows=await env.DB.prepare('SELECT id,action,payload,status,result,created_at FROM jobs WHERE guild_id=? AND actor_id=? ORDER BY created_at DESC LIMIT 15').bind(gid,session.discord_id).all();return json({rows:rows.results||[]});}
  return err('Not found',404);
 }
+
+// Create-only migration; checks D1 for missing V2/V3 management tables.
+// Never drops or replaces user XP, achievements, cases or OAuth data.
+// Safe to repeat, including when an earlier migration was only partially applied.
+const managementDDL=["CREATE TABLE IF NOT EXISTS guild_setup (\n guild_id TEXT PRIMARY KEY,\n rules_channel_id TEXT NOT NULL DEFAULT '0',\n welcome_channel_id TEXT NOT NULL DEFAULT '0',\n log_channel_id TEXT NOT NULL DEFAULT '0',\n mod_notify_channel_id TEXT NOT NULL DEFAULT '0',\n achievement_notify_channel_id TEXT NOT NULL DEFAULT '0',\n welcome_enabled INTEGER NOT NULL DEFAULT 1,\n goodbye_enabled INTEGER NOT NULL DEFAULT 1,\n updated_at INTEGER NOT NULL DEFAULT 0\n)","CREATE TABLE IF NOT EXISTS guild_channels (\n guild_id TEXT NOT NULL, channel_id TEXT NOT NULL,\n name TEXT NOT NULL, category TEXT NOT NULL DEFAULT '',\n position INTEGER NOT NULL DEFAULT 0,\n PRIMARY KEY (guild_id, channel_id)\n)","CREATE TABLE IF NOT EXISTS auto_replies (\n guild_id TEXT NOT NULL, phrase TEXT NOT NULL, response TEXT NOT NULL,\n enabled INTEGER NOT NULL DEFAULT 1, channel_id TEXT NOT NULL DEFAULT '0',\n match_mode TEXT NOT NULL DEFAULT 'contains',cooldown_seconds INTEGER NOT NULL DEFAULT 60,\n PRIMARY KEY (guild_id,phrase)\n)","CREATE TABLE IF NOT EXISTS custom_commands (\n guild_id TEXT NOT NULL,name TEXT NOT NULL,response TEXT NOT NULL,\n PRIMARY KEY (guild_id,name)\n)","CREATE TABLE IF NOT EXISTS guild_features (\n guild_id TEXT PRIMARY KEY, auto_reply_enabled INTEGER NOT NULL DEFAULT 1\n)","CREATE TABLE IF NOT EXISTS guild_roles (\n guild_id TEXT NOT NULL,role_id TEXT NOT NULL,name TEXT NOT NULL,\n position INTEGER NOT NULL DEFAULT 0,color TEXT NOT NULL DEFAULT '',\n manageable INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(guild_id,role_id))","CREATE TABLE IF NOT EXISTS guild_verification (\n guild_id TEXT PRIMARY KEY,verified_role_id TEXT NOT NULL DEFAULT '0',\n welcome_text TEXT NOT NULL DEFAULT '',goodbye_text TEXT NOT NULL DEFAULT '')","CREATE TABLE IF NOT EXISTS guild_rules (\n guild_id TEXT PRIMARY KEY, text TEXT NOT NULL DEFAULT '',\n version INTEGER NOT NULL DEFAULT 0, message_id TEXT NOT NULL DEFAULT '0')","CREATE TABLE IF NOT EXISTS level_role_rewards (\n guild_id TEXT NOT NULL,level INTEGER NOT NULL,role_id TEXT NOT NULL,\n PRIMARY KEY(guild_id,level))","CREATE TABLE IF NOT EXISTS guild_level_config (\n guild_id TEXT PRIMARY KEY,xp_min INTEGER NOT NULL DEFAULT 15,\n xp_max INTEGER NOT NULL DEFAULT 25)","CREATE TABLE IF NOT EXISTS guild_automod (\n guild_id TEXT PRIMARY KEY,enabled INTEGER NOT NULL DEFAULT 0,\n flood_enabled INTEGER NOT NULL DEFAULT 1,flood_count INTEGER NOT NULL DEFAULT 5,\n flood_seconds INTEGER NOT NULL DEFAULT 10,duplicate_enabled INTEGER NOT NULL DEFAULT 1,\n duplicate_count INTEGER NOT NULL DEFAULT 3,duplicate_seconds INTEGER NOT NULL DEFAULT 30,\n invite_enabled INTEGER NOT NULL DEFAULT 1,action TEXT NOT NULL DEFAULT 'delete',\n timeout_minutes INTEGER NOT NULL DEFAULT 10)"];
+const managementTableNames=["guild_setup","guild_channels","auto_replies","custom_commands","guild_features","guild_roles","guild_verification","guild_rules","level_role_rewards","guild_level_config","guild_automod"];
+let managementSchemaPromise=null;
+async function ensureV3Schema(env){
+ if(managementSchemaPromise)return managementSchemaPromise;
+ managementSchemaPromise=(async()=>{
+  const baseline=await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='guilds'").first();
+  if(!baseline)throw new Error('Base D1 schema missing; refusing automatic management migration');
+  const placeholders=managementTableNames.map(()=>'?').join(',');
+  const found=await env.DB.prepare('SELECT COUNT(*) AS n FROM sqlite_master WHERE type=\'table\' AND name IN ('+placeholders+')').bind(...managementTableNames).first();
+  if(Number(found?.n)===managementTableNames.length)return;
+  await env.DB.batch(managementDDL.map(statement=>env.DB.prepare(statement)));
+  const verified=await env.DB.prepare('SELECT COUNT(*) AS n FROM sqlite_master WHERE type=\'table\' AND name IN ('+placeholders+')').bind(...managementTableNames).first();
+  if(Number(verified?.n)!==managementTableNames.length)throw new Error('Management schema verification failed');
+  console.info('Katuo Cloud V3 management schema ready',managementTableNames.length);
+ })();
+ try{return await managementSchemaPromise;}catch(e){managementSchemaPromise=null;throw e;}
+}
+
 function getLevel(xp){let n=Math.floor((Math.sqrt(2500+400*Math.max(0,xp))-50)/200);return Math.max(0,n);}
 export default {async fetch(req,env){const url=new URL(req.url),p=url.pathname;const heads=cors(req,env);
  try{
@@ -268,6 +292,7 @@ export default {async fetch(req,env){const url=new URL(req.url),p=url.pathname;c
   }
   if(!p.startsWith('/api/'))return err('Not found',404);
   const session=await authSession(req,env);if(!session)return json({error:'Please log in'},401,heads);
+  await ensureV3Schema(env);
   const r=await handleAuthorized(req,env,p,session);Object.entries(heads).forEach(([k,v])=>r.headers.set(k,v));return r;
  }catch(e){console.error('Request failed',p,e?.message);const msg=e.message==='NOT_IN_SERVER'?'Server membership required':e.message==='ADMIN_REQUIRED'?'Admin privileges required':e.message==='SESSION_EXPIRED'||e.message==='DISCORD_AUTH_EXPIRED'?'Discord login expired, log in again':e.message==='BODY_TOO_LARGE'?'Request is too large':'Request could not be completed';return json({error:msg},['SESSION_EXPIRED','DISCORD_AUTH_EXPIRED'].includes(e.message)?401:500,heads);}}
 };
