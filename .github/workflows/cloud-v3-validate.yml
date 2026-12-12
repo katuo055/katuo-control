@@ -19,6 +19,8 @@ jobs:
         run: |
           node --check app.js
           node --check cloudflare/src/index.js
+      - name: Preserve existing records during V3 sync
+        run: node cloudflare/test/sync-preservation.mjs
       - name: Python syntax
         run: |
           python -m py_compile bot_patch/cogs/cloud_bridge.py bot_patch/cogs/levels.py bot_patch/core/level_database.py bot_patch/ui/verification.py
