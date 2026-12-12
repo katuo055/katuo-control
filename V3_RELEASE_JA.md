@@ -14,7 +14,7 @@ Discord Bot (FadeHost) ⇄ Cloudflare Worker / D1 ⇄ GitHub Pages。
 
 ## 反映順序（バックアップ推奨）
 1. FadeHostの `/data` と Cloudflare D1 をバックアップする。SecretやTokenは共有しない。
-2. **D1 Console** に `cloudflare/migrations/0002_management.sql` を未実行の場合に適用し、続いて `cloudflare/migrations/0003_full_management.sql` を実行する。0003は `CREATE TABLE IF NOT EXISTS` で再実行可能。
+2. **D1の追加SQLはV3 Workerが初回の認証済みAPIアクセス時に自動実行します。** 0002 + 0003の11テーブルを `CREATE TABLE IF NOT EXISTS` のみで追加。既存 `guilds` テーブルが見つからない場合は自動更新を拒否。D1 ConsoleへのSQL貼り付けは原則不要です。Cloudflare D1 Time TravelはFreeプランで直近7日間の復元に対応しますが、これは独立したエクスポートファイルではありません。
 3. **Cloudflare Worker** を `cloudflare/src/index.js` へ更新。既存 `DB` バインディングとOAuth/同期Secretは保持。`GET /health` で200を確認。
 4. **FadeHost** に `KatuoBot_FadeHost_V3_ROOT.zip` を展開したファイルを既存ファイルの上へ上書きしDeploy。`/data` を消さない。
 5. **GitHub Pages** に `KatuoControl_GitHubPages_V3_UPLOAD.zip` を展開した中身の `index.html`,`app.js`,`style.css`,`config.js` を更新し公開。`main` はバックエンドの更新確認後に更新。
