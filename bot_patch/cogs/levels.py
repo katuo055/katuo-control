@@ -26,7 +26,7 @@ class Levels(commands.GroupCog, group_name='level', group_description='レベル
             return
         gained = await self.bot.db.give_message_xp(
             message.guild.id, message.author.id, str(message.author.display_name),
-            int(time.time()), 15+secrets.randbelow(11), config['cooldown_seconds'])
+            int(time.time()), int(config['xp_min'])+secrets.randbelow(max(1, int(config['xp_max'])-int(config['xp_min'])+1)), config['cooldown_seconds'])
         if not gained:
             return
         # Unlock achievements automatically, independently of level-up alerts.
