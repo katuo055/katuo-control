@@ -1,0 +1,12 @@
+name = "katuo-control-api"
+main = "src/index.js"
+compatibility_date = "2026-12-02"
+workers_dev = true
+[vars]
+SITE_ORIGIN = "https://katuo055.github.io"
+SITE_URL = "https://katuo055.github.io/katuo-control/"
+API_URL = "https://katuo-control-api.katuorng.workers.dev"
+[[d1_databases]]
+binding = "DB"
+database_name = "katuo-control"
+database_id = "545193ec-2f57-4001-91bd-b66fdb85ff14"
