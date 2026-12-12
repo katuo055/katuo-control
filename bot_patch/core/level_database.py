@@ -14,7 +14,9 @@ CREATE TABLE IF NOT EXISTS level_settings (
     guild_id INTEGER PRIMARY KEY,
     enabled INTEGER NOT NULL DEFAULT 1,
     cooldown_seconds INTEGER NOT NULL DEFAULT 60,
-    announce_levelup INTEGER NOT NULL DEFAULT 1
+    announce_levelup INTEGER NOT NULL DEFAULT 1,
+    xp_min INTEGER NOT NULL DEFAULT 15,
+    xp_max INTEGER NOT NULL DEFAULT 25
 );
 CREATE TABLE IF NOT EXISTS user_xp (
     guild_id INTEGER NOT NULL,
@@ -34,6 +36,12 @@ class LevelMixin:
     async def init_extra(self):
         async with self.write_lock:
             await self.conn.executescript(EXTRA_SCHEMA)
+            async with self.conn.execute('PRAGMA table_info(level_settings)') as c:
+                cols={row[1] for row in await c.fetchall()}
+            if 'xp_min' not in cols:
+                await self.conn.execute('ALTER TABLE level_settings ADD COLUMN xp_min INTEGER NOT NULL DEFAULT 15')
+            if 'xp_max' not in cols:
+                await self.conn.execute('ALTER TABLE level_settings ADD COLUMN xp_max INTEGER NOT NULL DEFAULT 25')
             await self.conn.commit()
 
     async def level_settings(self, guild_id: int) -> dict:
@@ -41,11 +49,13 @@ class LevelMixin:
         return await self.fetchone('SELECT * FROM level_settings WHERE guild_id=?', (guild_id,))
 
     async def set_level_setting(self, guild_id: int, name: str, value: int) -> None:
-        if name not in ('enabled', 'cooldown_seconds', 'announce_levelup'):
+        if name not in ('enabled', 'cooldown_seconds', 'announce_levelup', 'xp_min', 'xp_max'):
             raise ValueError('Unsupported level setting')
         if name == 'cooldown_seconds' and not 10 <= value <= 3600:
             raise ValueError('Cooldown must be 10..3600')
-        if name != 'cooldown_seconds' and value not in (0, 1):
+        if name in ('xp_min','xp_max') and not 1 <= value <= 1000:
+            raise ValueError('XP amount must be 1..1000')
+        if name not in ('cooldown_seconds','xp_min','xp_max') and value not in (0, 1):
             raise ValueError('Invalid enabled/disabled value')
         await self.level_settings(guild_id)
         await self.execute(f'UPDATE level_settings SET {name}=? WHERE guild_id=?', (value, guild_id))
